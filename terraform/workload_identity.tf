@@ -22,8 +22,15 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.repository" = "assertion.repository"
   }
 
-  # Restrict to pushes from the specific GitHub repository
-  attribute_condition = "attribute.repository == '${var.github_repo}'"
+  # Only the deploy workflow, running on master, may exchange its OIDC token.
+  # A repository-only condition would let any workflow in the repo that has
+  # `id-token: write` (e.g. one running dependency code on a PR) impersonate the
+  # deploy service account.
+  attribute_condition = join(" && ", [
+    "assertion.repository == '${var.github_repo}'",
+    "assertion.ref == 'refs/heads/master'",
+    "assertion.workflow_ref.startsWith('${var.github_repo}/.github/workflows/deploy.yml@')",
+  ])
 }
 
 # Allow the WIF provider to impersonate the deploy service account

@@ -10,10 +10,10 @@ on:
       - "uv.lock"
   workflow_dispatch:
 
-# Required for Workload Identity Federation
+# id-token: write (Workload Identity Federation) is granted only to the jobs that
+# talk to GCP, never to a job that installs or runs dependency code.
 permissions:
   contents: read
-  id-token: write
 
 env:
   GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
@@ -34,7 +34,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
         with:
-          enable-cache: true
+          # No Actions cache in the deploy pipeline: caches in master's scope can be
+          # written by other workflows (e.g. workflow_run jobs) and would be trusted here.
+          enable-cache: false
 
       - name: Install dependencies
         run: uv sync --frozen
@@ -46,6 +48,9 @@ jobs:
   build-push:
     name: Build & Push
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     needs: test
     outputs:
       image: ${{ steps.image.outputs.image }}
@@ -74,6 +79,9 @@ jobs:
   deploy:
     name: Deploy to Cloud Run
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     needs: build-push
 
     steps:
@@ -91,4 +99,4 @@ jobs:
           image: ${{ needs.build-push.outputs.image }}
 
       - name: Show deployed URL
-        run: echo "Deployed to $(gcloud run services describe $CLOUD_RUN_SERVICE --region=$GCP_REGION --format='value(status.url)')"
+        run: echo "Deployed to $(gcloud run services describe "$CLOUD_RUN_SERVICE" --region="$GCP_REGION" --format='value(status.url)')"
