@@ -69,7 +69,7 @@ async def handle_update(update: dict) -> None:
 
         await send_message(chat_id, response_text)
 
-    except Exception as exc:
+    except Exception:
         logger.exception("Error handling message from chat_id=%s", chat_id)
         await send_message(
             chat_id,

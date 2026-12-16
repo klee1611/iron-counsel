@@ -4,7 +4,7 @@
 # ---------------------------------------------------------------------------
 
 locals {
-  repo_name = split("/", var.github_repo)[1]
+  repo_name  = split("/", var.github_repo)[1]
   repo_owner = split("/", var.github_repo)[0]
 }
 

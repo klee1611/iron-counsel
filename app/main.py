@@ -40,9 +40,11 @@ async def webhook(
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ):
     # Verify Telegram webhook secret if configured
-    if settings.telegram_webhook_secret:
-        if x_telegram_bot_api_secret_token != settings.telegram_webhook_secret:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret token")
+    if (
+        settings.telegram_webhook_secret
+        and x_telegram_bot_api_secret_token != settings.telegram_webhook_secret
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret token")
 
     update = await request.json()
     logger.debug("Received update: %s", update)

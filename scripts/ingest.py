@@ -12,11 +12,11 @@ import csv
 import json
 import os
 import sys
-from tqdm import tqdm
 
 from fastembed import TextEmbedding
 from google.cloud import firestore
 from google.cloud.firestore_v1.vector import Vector
+from tqdm import tqdm
 
 # ---------------------------------------------------------------------------
 # 架構組態
@@ -106,7 +106,7 @@ def embed_phase(rows: list[dict], vectors_file: str, batch_size: int = 500) -> l
         embeddings_list = [emb.tolist() for emb in embedder.embed(texts, batch_size=batch_size)]
         records.extend(
             {**row, "embedding": emb}
-            for row, emb in zip(batch_rows, embeddings_list)
+            for row, emb in zip(batch_rows, embeddings_list, strict=True)
         )
         with open(vectors_file, "w", encoding="utf-8") as f:
             json.dump(records, f)

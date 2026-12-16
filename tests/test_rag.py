@@ -1,11 +1,9 @@
 """Tests for the RAG chain in app/rag.py."""
 from __future__ import annotations
 
-import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.rag import SYSTEM_PROMPT, _format_quotes, answer
-
+from app.rag import _format_quotes, answer
 
 # ---------------------------------------------------------------------------
 # _format_quotes

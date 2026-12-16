@@ -1,8 +1,6 @@
 """Tests for the Telegram update handler in app/bot.py."""
 from __future__ import annotations
 
-import pytest
-
 from app.bot import UNAUTHORIZED_MESSAGE, WELCOME_MESSAGE, handle_update
 
 

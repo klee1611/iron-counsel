@@ -33,7 +33,7 @@ locals {
     "secretmanager.googleapis.com",
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
-    "iamcredentials.googleapis.com",  # required for Workload Identity Federation
+    "iamcredentials.googleapis.com", # required for Workload Identity Federation
     "storage.googleapis.com",
   ]
 }

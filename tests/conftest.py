@@ -13,7 +13,6 @@ os.environ.setdefault("ALLOWED_USER_IDS", "")  # allow all users in tests
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-
 # ---------------------------------------------------------------------------
 # Async FastAPI test client
 # ---------------------------------------------------------------------------
