@@ -1,0 +1,58 @@
+name: Dependabot auto-merge
+
+# Tier 1: safe updates are approved and queued for auto-merge. GitHub merges
+# them only after the required "CI OK" check passes. No AI involved.
+# Based on https://docs.github.com/code-security/dependabot/working-with-dependabot/automating-dependabot-with-github-actions
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    # Check the PR author, not github.actor: a human re-running the job must not
+    # turn a Dependabot PR into someone else's, and vice versa.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'klee1611/iron-counsel'
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide whether this update is safe to auto-merge
+        id: decide
+        env:
+          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          # Every dependency in the PR (grouped PRs contain several) must be safe:
+          #   - patch: always safe
+          #   - minor: safe, unless the package is still 0.x (e.g. fastapi 0.141 -> 0.162),
+          #     or it is a Docker tag (python:3.13-slim -> 3.15-slim is reported as "minor")
+          unsafe=$(jq -c '[.[] | select(
+              (.updateType == "version-update:semver-patch") or
+              (.updateType == "version-update:semver-minor"
+                 and .packageEcosystem != "docker"
+                 and ((.prevVersion // "") | startswith("0.") | not))
+            | not) | {dependencyName, prevVersion, newVersion, updateType}]' <<<"$DEPS")
+          echo "Dependencies needing review: $unsafe"
+          if [ "$unsafe" = "[]" ]; then echo "safe=true"; else echo "safe=false"; fi >> "$GITHUB_OUTPUT"
+
+      - name: Approve and enable auto-merge
+        if: steps.decide.outputs.safe == 'true'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr review --approve "$PR_URL" --body "Patch/minor update: approved automatically, merges once CI passes."
+          gh pr merge --auto --squash "$PR_URL"
+
+      - name: Label for Claude review
+        if: steps.decide.outputs.safe != 'true'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr edit "$PR_URL" --add-label "needs-claude"
