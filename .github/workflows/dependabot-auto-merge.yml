@@ -13,9 +13,13 @@ permissions:
 jobs:
   auto-merge:
     runs-on: ubuntu-latest
-    # Check the PR author, not github.actor: a human re-running the job must not
-    # turn a Dependabot PR into someone else's, and vice versa.
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'klee1611/iron-counsel'
+    # Both checks: the PR must be Dependabot's AND this event (open / synchronize)
+    # must come from Dependabot. Otherwise a push by anyone else to a Dependabot
+    # branch would be re-approved and auto-merged here, bypassing review.
+    if: >-
+      github.repository == 'klee1611/iron-counsel' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.actor == 'dependabot[bot]'
     steps:
       - name: Fetch Dependabot metadata
         id: meta
@@ -27,19 +31,42 @@ jobs:
         id: decide
         env:
           DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
-          # Every dependency in the PR (grouped PRs contain several) must be safe:
-          #   - patch: always safe
-          #   - minor: safe, unless the package is still 0.x (e.g. fastapi 0.141 -> 0.162),
-          #     or it is a Docker tag (python:3.13-slim -> 3.15-slim is reported as "minor")
-          unsafe=$(jq -c '[.[] | select(
-              (.updateType == "version-update:semver-patch") or
-              (.updateType == "version-update:semver-minor"
-                 and .packageEcosystem != "docker"
-                 and ((.prevVersion // "") | startswith("0.") | not))
-            | not) | {dependencyName, prevVersion, newVersion, updateType}]' <<<"$DEPS")
-          echo "Dependencies needing review: $unsafe"
-          if [ "$unsafe" = "[]" ]; then echo "safe=true"; else echo "safe=false"; fi >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # Fail closed: anything unexpected means "needs review".
+          safe=false
+
+          # 1. Every commit on the PR must be Dependabot's (nobody else pushed to it).
+          authors=$(gh api "repos/$REPO/pulls/$PR_NUMBER/commits" --paginate --jq '.[].author.login // "unknown"' | sort -u)
+          echo "Commit authors: $authors"
+          if [ "$authors" != "dependabot[bot]" ]; then
+            echo "Non-Dependabot commits present."
+          else
+            # 2. Every dependency must be a known-safe update. Allowlisted ecosystems only:
+            #    - patch: safe
+            #    - minor: safe unless the package is still 0.x (e.g. fastapi 0.141 -> 0.162)
+            #    Docker is not allowlisted: python:3.13-slim -> 3.15-slim is reported as "minor".
+            #    An empty list, or missing versions / ecosystem, is unsafe.
+            verdict=$(jq -r '
+              if (type != "array") or (length == 0) then "unsafe: no dependency metadata"
+              else
+                [ .[] | select(
+                    ((.packageEcosystem // "") as $e | ["uv", "pip", "github_actions"] | index($e) | not)
+                    or ((.prevVersion // "") == "") or ((.newVersion // "") == "")
+                    or (
+                      (.updateType != "version-update:semver-patch") and
+                      ((.updateType != "version-update:semver-minor") or (.prevVersion | startswith("0.")))
+                    )
+                  ) | "\(.dependencyName // "?") \(.prevVersion // "?") -> \(.newVersion // "?") (\(.updateType // "?"), \(.packageEcosystem // "?"))"
+                ] | if length == 0 then "safe" else "unsafe: " + join("; ") end
+              end' <<<"${DEPS:-null}")
+            echo "$verdict"
+            [ "$verdict" = safe ] && safe=true
+          fi
+          echo "safe=$safe" >> "$GITHUB_OUTPUT"
 
       - name: Approve and enable auto-merge
         if: steps.decide.outputs.safe == 'true'
@@ -50,9 +77,12 @@ jobs:
           gh pr review --approve "$PR_URL" --body "Patch/minor update: approved automatically, merges once CI passes."
           gh pr merge --auto --squash "$PR_URL"
 
-      - name: Label for Claude review
+      - name: Disable auto-merge and label for Claude review
         if: steps.decide.outputs.safe != 'true'
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr edit "$PR_URL" --add-label "needs-claude"
+        run: |
+          # In case an earlier run enabled it for a previous version of this PR.
+          gh pr merge --disable-auto "$PR_URL" || true
+          gh pr edit "$PR_URL" --add-label "needs-claude"
