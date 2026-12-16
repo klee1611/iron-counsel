@@ -1,39 +1,115 @@
 name: CI
 
+# No `paths` filters: a required status check must report on every PR,
+# including Dependabot PRs that only touch the Dockerfile or workflow files.
 on:
   push:
-    branches: [master]
-    paths:
-      - "app/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
+    branches: [master, develop]
   pull_request:
     branches: [master]
-    paths:
-      - "app/**"
-      - "tests/**"
-      - "pyproject.toml"
-      - "uv.lock"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-jobs:
-  test:
-    name: Lint & Test
-    runs-on: ubuntu-latest
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+      - run: uv sync --frozen
+      - name: Ruff
+        run: uv run ruff check --output-format=github .
 
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Run tests
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Verify uv.lock is in sync with pyproject.toml
+        run: uv lock --check
+      - run: uv sync --frozen
+      - name: Pytest
         run: uv run pytest --tb=short -q
+
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build image (no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: iron-counsel:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test — app module imports inside the image
+        run: |
+          docker run --rm \
+            -e TELEGRAM_TOKEN=dummy -e GROQ_API_KEY=dummy -e GCP_PROJECT_ID=dummy \
+            iron-counsel:ci python -c "import app.main"
+
+  actionlint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  # Single required check for branch protection. Add "CI OK" as the only
+  # required status check so new jobs never need a settings change.
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [lint, test, docker, actionlint, terraform, dependency-review]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All jobs passed (or were skipped)
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
+      - run: echo "CI passed"
